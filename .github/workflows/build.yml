@@ -15,7 +15,7 @@ jobs:
           python-version: "3.12"
 
       - name: Installa dipendenze
-        run: pip install keyboard pyinstaller
+        run: pip install keyboard pyinstaller pillow
 
       - name: Crea SC_Kill_Tracker.exe
         run: pyinstaller --onefile --noconsole --name SC_Kill_Tracker SC_Kill_Tracker_GitHub/kill_tracker.py
