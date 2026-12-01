@@ -1,0 +1,34 @@
+CREARE SC_Kill_Tracker.exe SENZA INSTALLARE NULLA SUL TUO PC
+=============================================================
+Tutto si fa dal browser: l'exe viene compilato da GitHub (gratis) sui loro server.
+Non serve Python, non serve il terminale.
+
+1) Crea un account gratuito su https://github.com (se non ce l'hai).
+
+2) In alto a destra: "+"  ->  "New repository".
+   Nome: sc-kill-tracker   (puoi scegliere Private)   ->  "Create repository".
+
+3) Nella pagina del repository clicca "uploading an existing file".
+   Estrai questo zip, poi trascina nella pagina TUTTO il contenuto della cartella:
+   il file kill_tracker.py e la cartella .github
+   (se la cartella .github non appare in Esplora file, attiva Visualizza -> Mostra -> Elementi nascosti).
+   Clicca "Commit changes".
+
+   Se la cartella .github non viene caricata:
+   "Add file" -> "Create new file", nel nome scrivi esattamente
+   .github/workflows/build.yml
+   incolla il contenuto del file build.yml e clicca "Commit changes".
+
+4) Clicca la scheda "Actions". Parte da sola la compilazione "Crea exe" (circa 2 minuti).
+   Se non parte: Actions -> "Crea exe" -> "Run workflow".
+
+5) Quando compare la spunta verde, clicca sulla compilazione e in fondo, sotto "Artifacts",
+   clicca SC_Kill_Tracker: scarichi uno zip con dentro SC_Kill_Tracker.exe.
+
+6) Estrai l'exe dove vuoi e fai doppio clic. Se Windows mostra "Windows ha protetto il PC":
+   "Maggiori informazioni" -> "Esegui comunque" (l'exe non e' firmato, e' normale).
+
+NOTE
+- Se Star Citizen parte come amministratore, avvia l'exe con tasto destro -> "Esegui come amministratore".
+- Per modificare l'app in futuro basta ricaricare kill_tracker.py su GitHub: l'exe si ricompila da solo.
+- I dati si salvano in kill_tracker_data.json accanto all'exe.
