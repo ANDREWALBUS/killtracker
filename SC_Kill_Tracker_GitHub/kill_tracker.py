@@ -1,13 +1,10 @@
 """
 Star Citizen Kill Tracker
 - Tasti globali (funzionano anche con il gioco in primo piano)
-- Suono di conferma a ogni kill (tono diverso per tipo)
-- Ogni kill ha timestamp, sistema e luogo
-- Debriefing a fine missione: per ogni kill compili modello di nave e nome pilota
-- Dati salvati in kill_tracker_data.json accanto allo script
-
-Requisiti:  pip install keyboard
-Avvio:      python kill_tracker.py   (oppure pythonw kill_tracker.py senza console)
+- Nome operazione, sistema e luogo (menu oppure scritto a mano)
+- Light / Medium / Heavy Fighter e Large Ship, con timestamp e suono di conferma
+- Debriefing a fine missione (nave + pilota per ogni kill) con export in JPEG
+- Dati salvati in kill_tracker_data.json accanto al programma
 """
 import csv
 import json
@@ -31,16 +28,26 @@ else:
     BASE_DIR = Path(__file__).parent
 DATA_FILE = BASE_DIR / "kill_tracker_data.json"
 
-TIPI = {"light": "Light Fighter", "medium": "Medium Fighter", "large": "Large Ship"}
-DEFAULT_KEYS = {"light": "ctrl+alt+1", "medium": "ctrl+alt+2", "large": "ctrl+alt+3"}
-FREQ_SUONO = {"light": 1200, "medium": 900, "large": 650}  # Hz
+TIPI = {
+    "light": "Light Fighter",
+    "medium": "Medium Fighter",
+    "heavy": "Heavy Fighter",
+    "large": "Large Ship",
+}
+DEFAULT_KEYS = {
+    "light": "ctrl+alt+1",
+    "medium": "ctrl+alt+2",
+    "heavy": "ctrl+alt+3",
+    "large": "ctrl+alt+4",
+}
+FREQ_SUONO = {"light": 1200, "medium": 950, "heavy": 750, "large": 600}  # Hz
 
 # ----------------------------------------------------------------------------
 # TEMA GRAFICO (colori modificabili)
 # ----------------------------------------------------------------------------
 BG, PANEL, PANEL2 = "#0b0f14", "#141a22", "#1c2430"
 FG, MUTED, ACCENT = "#e6edf3", "#7d8a99", "#00b4d8"
-COL_TIPO = {"light": "#3fb950", "medium": "#e3b341", "large": "#f85149"}
+COL_TIPO = {"light": "#3fb950", "medium": "#e3b341", "heavy": "#f0883e", "large": "#f85149"}
 
 
 def apply_theme(root):
@@ -89,8 +96,7 @@ def jp(*sistemi):
 
 # ----------------------------------------------------------------------------
 # SISTEMI E LUOGHI  (modificabili: aggiungi pure righe, le liste sono semplici)
-# Sistemi giocabili: Stanton, Pyro, Nyx. I menù sono anche scrivibili a mano
-# per qualsiasi luogo mancante.
+# Oltre al menu puoi scrivere qualsiasi luogo nel campo "Altro luogo".
 # ----------------------------------------------------------------------------
 LUOGHI = {
     "Stanton": [
@@ -120,12 +126,23 @@ LUOGHI = {
 }
 
 
+def combo_libera(hk, preferita):
+    """Evita che due tipi di kill abbiano lo stesso tasto."""
+    if preferita not in hk.values():
+        return preferita
+    for n in range(1, 10):
+        c = f"ctrl+alt+{n}"
+        if c not in hk.values():
+            return c
+    return preferita
+
+
 # ----------------------------------------------------------------------------
 class App:
     def __init__(self, root):
         self.root = root
         root.title("SC Kill Tracker")
-        root.geometry("880x620")
+        root.geometry("980x680")
         apply_theme(root)
         self.data = self.load()
         self.handles = {}
@@ -138,19 +155,21 @@ class App:
 
     # ---------- dati ----------
     def load(self):
-        base = {"hotkeys": dict(DEFAULT_KEYS), "kills": [], "sistema": "Stanton",
-                "luogo": "", "suono": True}
+        base = {"hotkeys": {}, "kills": [], "sistema": "Stanton", "luogo": "",
+                "luogo_libero": "", "operazione": "", "suono": True}
         if DATA_FILE.exists():
             try:
                 base.update(json.loads(DATA_FILE.read_text(encoding="utf-8")))
             except Exception:
                 pass
-        for t, k in DEFAULT_KEYS.items():
-            base["hotkeys"].setdefault(t, k)
+        for t, combo in DEFAULT_KEYS.items():
+            if t not in base["hotkeys"]:
+                base["hotkeys"][t] = combo_libera(base["hotkeys"], combo)
         for k in base["kills"]:  # compatibilità con dati vecchi
             k.setdefault("nave", "")
             k.setdefault("pilota", "")
             k.setdefault("missione", 1)
+            k.setdefault("operazione", "")
         return base
 
     def save(self):
@@ -167,35 +186,50 @@ class App:
     # ---------- interfaccia ----------
     def build_ui(self):
         r = self.root
-        top = ttk.LabelFrame(r, text="Posizione attuale")
+        top = ttk.LabelFrame(r, text="Operazione e posizione")
         top.pack(fill="x", padx=10, pady=8)
+        top.columnconfigure(3, weight=1)
 
-        ttk.Label(top, text="Sistema").grid(row=0, column=0, padx=6, pady=6, sticky="w")
+        ttk.Label(top, text="Operazione").grid(row=0, column=0, padx=6, pady=(6, 3), sticky="w")
+        self.op_var = tk.StringVar(value=self.data.get("operazione", ""))
+        op = ttk.Entry(top, textvariable=self.op_var)
+        op.grid(row=0, column=1, columnspan=3, padx=6, pady=(6, 3), sticky="we")
+        op.bind("<FocusOut>", lambda e: self.store_pos())
+
+        ttk.Label(top, text="Sistema").grid(row=1, column=0, padx=6, pady=3, sticky="w")
         self.sys_var = tk.StringVar(value=self.data["sistema"])
-        self.sys_cb = ttk.Combobox(top, textvariable=self.sys_var, values=list(LUOGHI), width=18)
-        self.sys_cb.grid(row=0, column=1, padx=6)
+        self.sys_cb = ttk.Combobox(top, textvariable=self.sys_var, values=list(LUOGHI),
+                                   width=18, state="readonly")
+        self.sys_cb.grid(row=1, column=1, padx=6, sticky="w")
         self.sys_cb.bind("<<ComboboxSelected>>", self.on_system)
 
-        ttk.Label(top, text="Luogo").grid(row=0, column=2, padx=6, sticky="w")
+        ttk.Label(top, text="Luogo").grid(row=1, column=2, padx=6, sticky="w")
         self.loc_var = tk.StringVar(value=self.data["luogo"])
-        self.loc_cb = ttk.Combobox(top, textvariable=self.loc_var, width=34)
-        self.loc_cb.grid(row=0, column=3, padx=6)
-        self.loc_cb.bind("<<ComboboxSelected>>", lambda e: self.store_pos())
-        self.loc_cb.bind("<FocusOut>", lambda e: self.store_pos())
+        self.loc_cb = ttk.Combobox(top, textvariable=self.loc_var, width=36, state="readonly")
+        self.loc_cb.grid(row=1, column=3, padx=6, sticky="w")
+        self.loc_cb.bind("<<ComboboxSelected>>", self.on_menu_luogo)
         self.update_locations()
+
+        ttk.Label(top, text="Altro luogo").grid(row=2, column=0, padx=6, pady=(3, 6), sticky="w")
+        self.free_var = tk.StringVar(value=self.data.get("luogo_libero", ""))
+        free = ttk.Entry(top, textvariable=self.free_var)
+        free.grid(row=2, column=1, columnspan=2, padx=6, pady=(3, 6), sticky="we")
+        free.bind("<FocusOut>", lambda e: self.store_pos())
+        ttk.Label(top, text="se compilato ha la precedenza sul menu",
+                  style="Muted.TLabel").grid(row=2, column=3, padx=6, sticky="w")
 
         keys = ttk.LabelFrame(r, text="Tasti rapidi (globali) - clicca per riassegnare")
         keys.pack(fill="x", padx=10, pady=4)
         self.count_labels = {}
         for i, (t, nome) in enumerate(TIPI.items()):
             f = ttk.Frame(keys)
-            f.grid(row=0, column=i, padx=14, pady=8)
+            f.grid(row=0, column=i, padx=12, pady=8)
             ttk.Label(f, text=nome, font=("Segoe UI", 10, "bold")).pack()
             self.count_labels[t] = tk.Label(f, text="0", font=("Segoe UI", 30, "bold"),
                                             bg=BG, fg=COL_TIPO[t])
             self.count_labels[t].pack()
             b = ttk.Button(f, text=self.data["hotkeys"][t],
-                           command=lambda t=t: self.assegna(t), width=18)
+                           command=lambda t=t: self.assegna(t), width=16)
             b.pack(pady=2)
             self.key_buttons[t] = b
             ttk.Button(f, text="+ Aggiungi",
@@ -204,10 +238,10 @@ class App:
         self.total = ttk.Label(r, text="", font=("Segoe UI", 11, "bold"))
         self.total.pack(pady=2)
 
-        cols = ("miss", "ora", "tipo", "sistema", "luogo", "nave", "pilota")
-        titoli = ("Miss.", "Ora", "Tipo", "Sistema", "Luogo", "Nave", "Pilota")
-        larg = (45, 135, 105, 75, 170, 150, 120)
-        self.tree = ttk.Treeview(r, columns=cols, show="headings", height=10)
+        cols = ("miss", "op", "ora", "tipo", "sistema", "luogo", "nave", "pilota")
+        titoli = ("Miss.", "Operazione", "Ora", "Tipo", "Sistema", "Luogo", "Nave", "Pilota")
+        larg = (55, 120, 135, 110, 70, 150, 130, 110)
+        self.tree = ttk.Treeview(r, columns=cols, show="headings", height=9)
         for c, t, w in zip(cols, titoli, larg):
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w)
@@ -220,9 +254,11 @@ class App:
         bar.pack(fill="x", padx=10, pady=6)
         ttk.Button(bar, text="Fine missione / Debriefing", style="Accent.TButton",
                    command=self.fine_missione).pack(side="left")
-        ttk.Button(bar, text="Elimina selezionata", command=self.delete_selected).pack(side="left", padx=6)
-        ttk.Button(bar, text="Annulla ultima", command=self.undo).pack(side="left")
-        ttk.Button(bar, text="Esporta CSV", command=self.export_csv).pack(side="left", padx=6)
+        ttk.Button(bar, text="Esporta debrief JPEG",
+                   command=self.esporta_jpeg_scelta).pack(side="left", padx=6)
+        ttk.Button(bar, text="Elimina selezionata", command=self.delete_selected).pack(side="left")
+        ttk.Button(bar, text="Annulla ultima", command=self.undo).pack(side="left", padx=6)
+        ttk.Button(bar, text="Esporta CSV", command=self.export_csv).pack(side="left")
 
         self.top_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text="Sempre in primo piano", variable=self.top_var,
@@ -240,11 +276,18 @@ class App:
     def on_system(self, _=None):
         self.update_locations()
         self.loc_var.set("")
+        self.free_var.set("")
+        self.store_pos()
+
+    def on_menu_luogo(self, _=None):
+        self.free_var.set("")  # scegliendo dal menu si annulla il luogo scritto a mano
         self.store_pos()
 
     def store_pos(self):
+        self.data["operazione"] = self.op_var.get().strip()
         self.data["sistema"] = self.sys_var.get()
         self.data["luogo"] = self.loc_var.get()
+        self.data["luogo_libero"] = self.free_var.get().strip()
         self.save()
 
     def toggle_sound(self):
@@ -270,8 +313,9 @@ class App:
         self.data["kills"].append({
             "ora": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "tipo": tipo,
+            "operazione": self.data["operazione"],
             "sistema": self.data["sistema"],
-            "luogo": self.data["luogo"] or "-",
+            "luogo": self.data["luogo_libero"] or self.data["luogo"] or "-",
             "nave": "",
             "pilota": "",
             "missione": None,  # None = missione in corso
@@ -300,8 +344,9 @@ class App:
         for i, k in enumerate(self.data["kills"]):
             miss = k.get("missione")
             self.tree.insert("", 0, iid=str(i), values=(
-                miss if miss else "in corso", k["ora"], TIPI[k["tipo"]],
-                k["sistema"], k["luogo"], k.get("nave", ""), k.get("pilota", "")),
+                miss if miss else "in corso", k.get("operazione", ""), k["ora"],
+                TIPI[k["tipo"]], k["sistema"], k["luogo"],
+                k.get("nave", ""), k.get("pilota", "")),
                 tags=(k["tipo"],))
         counts = {t: 0 for t in TIPI}
         for k in self.data["kills"]:
@@ -318,10 +363,11 @@ class App:
             return
         with open(path, "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["Missione", "Ora", "Tipo", "Sistema", "Luogo", "Nave", "Pilota"])
+            w.writerow(["Missione", "Operazione", "Ora", "Tipo", "Sistema", "Luogo", "Nave", "Pilota"])
             for k in self.data["kills"]:
-                w.writerow([k.get("missione") or "in corso", k["ora"], TIPI[k["tipo"]],
-                            k["sistema"], k["luogo"], k.get("nave", ""), k.get("pilota", "")])
+                w.writerow([k.get("missione") or "in corso", k.get("operazione", ""), k["ora"],
+                            TIPI[k["tipo"]], k["sistema"], k["luogo"],
+                            k.get("nave", ""), k.get("pilota", "")])
 
     # ---------- debriefing ----------
     def fine_missione(self):
@@ -339,14 +385,17 @@ class App:
 
         win = tk.Toplevel(self.root)
         win.title("Debriefing missione" if chiudi_missione else "Modifica kill")
-        win.geometry("720x460")
+        win.geometry("760x500")
         win.configure(bg=BG)
         win.transient(self.root)
         win.grab_set()
 
         if chiudi_missione:
-            titolo = (f"Debriefing missione {self.next_mission()} - "
-                      f"{len(indices)} kill: inserisci modello di nave e pilota")
+            nome = next((self.data["kills"][i].get("operazione") for i in indices
+                         if self.data["kills"][i].get("operazione")), "")
+            titolo = (f"Debriefing missione {self.next_mission()}"
+                      + (f" - {nome}" if nome else "")
+                      + f" ({len(indices)} kill): inserisci modello di nave e pilota")
         else:
             titolo = "Modifica modello di nave e pilota"
         ttk.Label(win, text=titolo, style="Title.TLabel").pack(pady=10)
@@ -378,7 +427,7 @@ class App:
             ttk.Entry(inner, textvariable=pil, width=26).grid(row=r, column=2, padx=6)
             righe.append((i, nave, pil))
 
-        def salva():
+        def salva(esporta=False):
             n = self.next_mission() if chiudi_missione else None
             for i, nave, pil in righe:
                 k = self.data["kills"][i]
@@ -386,14 +435,121 @@ class App:
                 k["pilota"] = pil.get().strip()
                 if chiudi_missione:
                     k["missione"] = n
+            if chiudi_missione:  # per la prossima operazione si parte da un nome vuoto
+                self.op_var.set("")
+                self.data["operazione"] = ""
             self.save()
             self.refresh()
             win.destroy()
+            if esporta and chiudi_missione:
+                self.esporta_jpeg(n)
 
         bar = ttk.Frame(win)
         bar.pack(pady=8)
-        ttk.Button(bar, text="Salva", style="Accent.TButton", command=salva).pack(side="left", padx=6)
+        ttk.Button(bar, text="Salva", style="Accent.TButton",
+                   command=salva).pack(side="left", padx=6)
+        if chiudi_missione:
+            ttk.Button(bar, text="Salva ed esporta JPEG",
+                       command=lambda: salva(True)).pack(side="left", padx=6)
         ttk.Button(bar, text="Annulla", command=win.destroy).pack(side="left", padx=6)
+
+    # ---------- export JPEG ----------
+    def esporta_jpeg_scelta(self):
+        """Esporta la missione della kill selezionata, altrimenti l'ultima missione chiusa."""
+        miss = None
+        sel = self.tree.selection()
+        if sel:
+            miss = self.data["kills"][int(sel[0])].get("missione")
+        if not miss:
+            chiuse = [k["missione"] for k in self.data["kills"] if k.get("missione")]
+            miss = max(chiuse) if chiuse else None
+        if not miss:
+            messagebox.showinfo("Esporta JPEG",
+                                "Nessuna missione chiusa: fai prima il debriefing.")
+            return
+        self.esporta_jpeg(miss)
+
+    def esporta_jpeg(self, missione):
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+        except ImportError:
+            messagebox.showerror("Esporta JPEG", "Libreria Pillow non disponibile.")
+            return
+
+        kills = [k for k in self.data["kills"] if k.get("missione") == missione]
+        if not kills:
+            messagebox.showinfo("Esporta JPEG", "Nessuna kill in questa missione.")
+            return
+        nome = next((k["operazione"] for k in kills if k.get("operazione")), "Senza nome")
+
+        path = filedialog.asksaveasfilename(
+            defaultextension=".jpg", filetypes=[("JPEG", "*.jpg")],
+            initialfile=f"debrief_missione_{missione}.jpg")
+        if not path:
+            return
+
+        def font(size, bold=False):
+            for nome_f in (("segoeuib.ttf" if bold else "segoeui.ttf"),
+                           ("arialbd.ttf" if bold else "arial.ttf")):
+                try:
+                    return ImageFont.truetype(nome_f, size)
+                except Exception:
+                    pass
+            return ImageFont.load_default()
+
+        def fit(d, testo, f, larghezza):
+            if d.textlength(testo, font=f) <= larghezza:
+                return testo
+            while testo and d.textlength(testo + "…", font=f) > larghezza:
+                testo = testo[:-1]
+            return testo + "…"
+
+        W, PAD, ROW = 1240, 40, 40
+        colonne = [("Ora", 110), ("Tipo", 190), ("Luogo", 340), ("Nave", 270), ("Pilota", 250)]
+        H = 250 + ROW * (len(kills) + 1) + 70
+        img = Image.new("RGB", (W, H), BG)
+        d = ImageDraw.Draw(img)
+
+        d.text((PAD, 28), f"DEBRIEFING - {nome}", font=font(42, True), fill=ACCENT)
+        d.text((PAD, 90), f"Missione {missione}   |   {kills[0]['ora']}  ->  {kills[-1]['ora']}",
+               font=font(24), fill=MUTED)
+
+        x = PAD
+        for t, etichetta in TIPI.items():
+            n = sum(1 for k in kills if k["tipo"] == t)
+            testo = f"{etichetta}: {n}"
+            d.text((x, 140), testo, font=font(28, True), fill=COL_TIPO[t])
+            x += d.textlength(testo, font=font(28, True)) + 40
+        d.text((PAD, 185), f"Totale kill: {len(kills)}", font=font(26, True), fill=FG)
+
+        y = 235
+        d.rectangle([PAD - 10, y, W - PAD + 10, y + ROW], fill=PANEL2)
+        x = PAD
+        for titolo, w in colonne:
+            d.text((x, y + 7), titolo, font=font(22, True), fill=ACCENT)
+            x += w
+        y += ROW
+
+        f_riga = font(21)
+        for i, k in enumerate(kills):
+            d.rectangle([PAD - 10, y, W - PAD + 10, y + ROW], fill=PANEL if i % 2 == 0 else BG)
+            valori = [k["ora"][11:], TIPI[k["tipo"]], f"{k['sistema']} / {k['luogo']}",
+                      k.get("nave") or "-", k.get("pilota") or "-"]
+            x = PAD
+            for j, ((_, w), v) in enumerate(zip(colonne, valori)):
+                colore = COL_TIPO[k["tipo"]] if j == 1 else FG
+                v = v.replace("→", "->")
+                d.text((x, y + 8), fit(d, v, f_riga, w - 15), font=f_riga, fill=colore)
+                x += w
+            y += ROW
+
+        d.text((PAD, H - 50), f"Generato il {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+                              "  -  SC Kill Tracker", font=font(18), fill=MUTED)
+        try:
+            img.save(path, "JPEG", quality=92)
+            messagebox.showinfo("Esporta JPEG", "Debrief salvato.")
+        except Exception as e:
+            messagebox.showerror("Esporta JPEG", str(e))
 
     # ---------- tasti globali ----------
     def register(self, tipo):
