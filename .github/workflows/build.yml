@@ -1,0 +1,27 @@
+name: Crea exe
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installa dipendenze
+        run: pip install keyboard pyinstaller
+
+      - name: Crea SC_Kill_Tracker.exe
+        run: pyinstaller --onefile --noconsole --name SC_Kill_Tracker SC_Kill_Tracker_GitHub/kill_tracker.py
+
+      - name: Salva l'exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: SC_Kill_Tracker
+          path: dist/SC_Kill_Tracker.exe
